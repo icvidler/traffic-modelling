@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const { readFileSync } = require('node:fs');
 const html = readFileSync(__dirname + '/index.html', 'utf8');
 const source = html.match(/<script id="model">([\s\S]*?)<\/script>/)[1];
-const { Model, CAR_LENGTH } = new Function(source + '; return { Model, CAR_LENGTH };')();
+const { Model, CAR_LENGTH, trial, findBest } = new Function(source + '; return { Model, CAR_LENGTH, trial, findBest };')();
 
 function check(m) {
   for (const row of m.rows()) row.forEach((c, i) => {
@@ -73,6 +73,15 @@ for (const [from, to] of [[1, 2], [1, 3], [2, 3]]) {
   console.log('open', from, 'to', to, sizes);
   assert(m.cars.length === n && Math.min(...sizes) > (0.6 * n) / to);
 }
+
+// Optimiser: the best point, the range of almost equal results, and one test run.
+const point = (mean, error = 1) => ({ mean, error });
+assert.deepEqual(findBest([point(50), point(99.5), point(100), point(70)]), { best: 2, from: 1, to: 2 });
+assert.deepEqual(findBest([point(100), point(80), point(100.5)]), { best: 2, from: 2, to: 2 });
+assert.deepEqual(findBest([point(90, 10), point(100, 10)]), { best: 1, from: 0, to: 1 });
+const { DEFAULTS } = new Function(source + '; return { DEFAULTS };')();
+const sample = trial({ length: 1000, lanes: 2, density: 0.05, params: { ...DEFAULTS } });
+assert(Math.abs(sample.flow - 50 * sample.speed) < 1, 'flow must be density multiplied by speed');
 
 // Live changes, in a random sequence.
 const m = new Model(1500);

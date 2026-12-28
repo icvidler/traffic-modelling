@@ -37,6 +37,19 @@ h1 { font-size: 22px; font-weight: 600; margin: 0 0 16px; }
 .small dd { margin: 0; font-size: 22px; font-variant-numeric: tabular-nums; }
 .key { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; font-size: 13px; color: var(--ink2); }
 .key i { flex: 1; max-width: 110px; height: 5px; border-radius: 3px; background: linear-gradient(90deg, #e0444a, #f0b03c, #44cf8c); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+#optimiser { display: none; grid-column: 1 / 3; grid-template-columns: 1fr 1fr; gap: 12px 56px; min-height: 0; }
+.optimise #optimiser { display: grid; }
+.optimise #results, .optimise #controls, .optimise #open, #back { display: none; }
+.optimise #back { display: inline-block; }
+#optimiser h1 { margin-bottom: 8px; }
+#optimiser h2 { font-size: 14px; font-weight: 400; color: var(--ink2); margin: 0; }
+#optimiser canvas { display: block; width: 100%; height: 110px; margin: 2px 0 10px; }
+#status { margin: 12px 0; min-height: 2.7em; }
+select {
+  font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; min-height: 40px; padding: 0 8px; flex: 1 1 130px; min-width: 0;
+}
 .last { display: flex; align-items: center; gap: 12px; }
 button {
   font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
@@ -63,6 +76,9 @@ legend { float: left; margin-right: auto; padding: 0; }
   #results, #actions { flex-shrink: 0; }
   #actions { gap: 6px; align-self: auto; }
   #actions button { padding: 0 10px; }
+  #optimiser { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
+  #optimiser canvas { height: 84px; margin-bottom: 6px; }
+  #status { margin: 8px 0; }
   .field { margin-bottom: 4px; }
   .field input { height: 26px; }
   fieldset { margin-bottom: 6px; }
@@ -78,6 +94,8 @@ legend { float: left; margin-right: auto; padding: 0; }
   .metric p { font-size: 26px; }
   .metric canvas { height: 48px; }
   .key { margin-top: 10px; }
+  #optimiser { gap: 6px 24px; }
+  #optimiser canvas { height: 66px; margin-bottom: 4px; }
   .open#inside { gap: 8px; }
   .open .field { margin: 0; }
   .open .field input { height: 20px; }
@@ -88,6 +106,8 @@ legend { float: left; margin-right: auto; padding: 0; }
 @media (max-height: 640px) and (min-width: 560px) {
   #inside { max-width: 640px; }
   #results { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
+  .optimise#inside { max-width: 640px; }
+  #optimiser { grid-template-columns: 1fr 1fr; }
   .open#inside { display: grid; grid-template: minmax(0, auto) auto / auto 1fr; gap: 8px 24px; }
   .open #controls { grid-area: 1 / 1 / 2 / 3; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 32px; align-items: center; }
   .open #sliders { display: contents; }
@@ -113,9 +133,22 @@ legend { float: left; margin-right: auto; padding: 0; }
     <div id="sliders"></div>
     <fieldset id="lanes"><legend>Lanes</legend></fieldset>
     <fieldset id="rate"><legend>Simulation speed</legend></fieldset>
-    <div class="last"><button id="reset">Reset</button><p class="hint">Tap a car on the road to make it lose 30–50 % of its speed.</p></div>
+    <div class="last"><button id="optimise">Optimise</button><button id="reset">Reset</button><p class="hint">Tap a car on the road to make it lose 30–50 % of its speed.</p></div>
   </section>
-  <div id="actions"><button id="pause">Pause</button><button id="brake">Brake one car</button><button id="open" class="compact" aria-expanded="false" aria-controls="controls">Controls</button></div>
+  <section id="optimiser" aria-label="Optimise">
+    <div class="ask">
+      <h1>Find the best value</h1>
+      <label for="what">Setting to test</label>
+      <div class="row"><select id="what"></select><button id="run">Run</button></div>
+      <p id="status" role="status"></p>
+      <div class="row" id="use"></div>
+    </div>
+    <div class="curves">
+      <h2 id="flowCurveLabel"></h2><canvas id="flowCurve" role="img" aria-label="Flow for each value of the setting"></canvas>
+      <h2 id="speedCurveLabel"></h2><canvas id="speedCurve" role="img" aria-label="Average speed for each value of the setting"></canvas>
+    </div>
+  </section>
+  <div id="actions"><button id="pause">Pause</button><button id="brake">Brake one car</button><button id="open" class="compact" aria-expanded="false" aria-controls="controls">Controls</button><button id="back">Close</button></div>
 </div></main>
 
 <script id="model">
@@ -375,6 +408,34 @@ class Model {
     car.slowTo = car.v * (0.5 + 0.2 * Math.random());
   }
 }
+
+// One test run for the optimiser: the mean flow (cars/h) and speed (km/h) after the traffic settles.
+function trial({ length, lanes, density, params }, settle = 200, time = 300, dt = 0.05) {
+  const m = new Model(length, lanes, params, density);
+  let speed = 0, flow = 0, n = 0;
+  for (let i = 0; i < (settle + time) / dt; i++) {
+    m.step(dt);
+    if (i * dt >= settle && i % 20 === 0) { speed += m.meanSpeed; flow += m.flow; n++; }
+  }
+  return { flow: (flow / n) * 3600, speed: (speed / n) * 3.6 };
+}
+// Mean and standard error of some runs.
+function average(values) {
+  const n = values.length, mean = values.reduce((a, b) => a + b, 0) / n;
+  const variance = values.reduce((t, v) => t + (v - mean) ** 2, 0) / Math.max(1, n - 1);
+  return { mean, error: Math.sqrt(variance / n) };
+}
+// The best point, and the range around it that is not clearly worse.
+function findBest(points) {
+  let best = 0;
+  points.forEach((p, i) => { if (p.mean > points[best].mean) best = i; });
+  const top = points[best];
+  const equal = (p) => p && top.mean - p.mean <= Math.max(0.03 * top.mean, 2 * Math.hypot(top.error, p.error));
+  let from = best, to = best;
+  while (equal(points[from - 1])) from--;
+  while (equal(points[to + 1])) to++;
+  return { best, from, to };
+}
 </script>
 
 <script>
@@ -450,7 +511,7 @@ function drawRoad() {
 const number = (n) => Math.round(n).toLocaleString('en');
 function niceMax(v) {
   const p = 10 ** Math.floor(Math.log10(Math.max(1, v)));
-  return [1, 2, 3, 4, 5, 6, 8, 10].find((m) => m * p >= v) * p;
+  return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((m) => m * p >= v) * p;
 }
 let hover = null; // pointer position, shared by the two graphs, which have the same width
 function makeChart(name, key, label) {
@@ -493,7 +554,7 @@ function showResults() {
 }
 
 // --- Controls ---------------------------------------------------------------
-const param = (key, scale) => ({ get: () => model.params[key] * scale, set: (v) => { model.params[key] = v / scale; } });
+const param = (key, scale) => ({ key, scale, get: () => model.params[key] * scale, set: (v) => { model.params[key] = v / scale; } });
 const SLIDERS = [
   { id: 'count', label: 'Number of cars', min: 1, max: 1, step: 1, get: () => model.target, set: (v) => model.setCount(v), show: () => number(model.cars.length) },
   { id: 'time', label: 'Following time', min: 0.5, max: 4, step: 0.1, ...param('followingTime', 1), show: (v) => v.toFixed(1) + ' s' },
@@ -541,6 +602,144 @@ $('open').addEventListener('click', () => {
   $('open').setAttribute('aria-expanded', open);
   $('open').textContent = open ? 'Close' : 'Controls';
 });
+// --- Optimiser --------------------------------------------------------------
+const POINTS = 13, RUNS = 6;
+let workers = [], sweep = null, curveHover = null;
+for (const s of SLIDERS) $('what').append(new Option(s.label, s.id));
+$('what').value = 'time';
+
+function stopSweep() {
+  workers.forEach((w) => w.terminate());
+  workers = [];
+}
+function clearSweep() {
+  stopSweep();
+  sweep = null;
+  $('use').replaceChildren();
+  $('status').textContent = 'The other settings stay as they are now. The test uses the same circuit and runs in the background.';
+  $('run').textContent = 'Run';
+  drawCurves();
+}
+function startSweep() {
+  clearSweep();
+  const s = SLIDERS.find((x) => x.id === $('what').value);
+  const min = +s.input.min, max = +s.input.max, step = +s.input.step;
+  const steps = Math.min(POINTS - 1, Math.round((max - min) / step));
+  const values = Array.from({ length: steps + 1 }, (_, i) => +(min + Math.round(((max - min) * i) / steps / step) * step).toFixed(2));
+  const now = { length: model.length, lanes: model.lanes, density: model.target / model.length, params: { ...model.params } };
+  sweep = { s, now: s.get(), text: (v) => (s.key ? s.show(v) : number(v) + (v === 1 ? ' car' : ' cars')), points: values.map((v) => ({ v, flow: [], speed: [] })) };
+  const tasks = [];
+  for (let r = 0; r < RUNS; r++) values.forEach((v, i) => tasks.push(s.key
+    ? { ...now, i, params: { ...now.params, [s.key]: v / s.scale } }
+    : { ...now, i, density: v / now.length }));
+  const total = tasks.length;
+  let done = 0;
+  const url = URL.createObjectURL(new Blob([$('model').textContent, '\nonmessage = (e) => postMessage({ i: e.data.i, ...trial(e.data) });'], { type: 'text/javascript' }));
+  $('status').textContent = 'Test 0 %';
+  $('run').textContent = 'Run again';
+  const count = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 2) - 1));
+  workers = Array.from({ length: count }, () => {
+    const w = new Worker(url);
+    const next = () => { if (tasks.length) w.postMessage(tasks.shift()); };
+    w.onmessage = ({ data }) => {
+      sweep.points[data.i].flow.push(data.flow);
+      sweep.points[data.i].speed.push(data.speed);
+      done++;
+      $('status').textContent = `Test ${Math.round((100 * done) / total)} %`;
+      drawCurves();
+      if (done === total) finishSweep(); else next();
+    };
+    w.onerror = () => { stopSweep(); $('status').textContent = 'The test did not run in this browser.'; };
+    next();
+    return w;
+  });
+}
+const curve = (key) => sweep.points.filter((p) => p[key].length).map((p) => ({ v: p.v, ...average(p[key]) }));
+function finishSweep() {
+  stopSweep();
+  const { s, text } = sweep;
+  const describe = (key, name, unit) => {
+    const points = curve(key), { best, from, to } = findBest(points), p = points[best];
+    sweep[key] = { best: p.v };
+    if (from === 0 && to === points.length - 1) {
+      sweep[key] = null;
+      return `${s.label} has almost no effect on ${name.replace('Best ', '')} here.`;
+    }
+    const range = from < to ? ` From ${text(points[from].v)} to ${text(points[to].v)}, the result is almost equal.` : '';
+    return `${name}: ${text(p.v)} (${number(p.mean)} ${unit}).${range}`;
+  };
+  // With a fixed number of cars, flow and speed always have the same best value.
+  const flow = describe('flow', s.key ? 'Best flow and speed' : 'Best flow', 'cars/h');
+  $('status').textContent = s.key ? flow : flow + ' ' + describe('speed', 'Best speed', 'km/h');
+  drawCurves();
+  if (!sweep.flow) return;
+  const b = document.createElement('button');
+  b.textContent = 'Use ' + text(sweep.flow.best);
+  b.addEventListener('click', () => { s.set(sweep.flow.best); sweep.now = sweep.flow.best; showControls(); drawCurves(); });
+  $('use').replaceChildren(b);
+}
+function drawCurve(id, key, label, unit) {
+  const canvas = $(id), g = canvas.getContext('2d'), [w, h] = fitCanvas(canvas, g);
+  let caption = `${label}, ${unit}`;
+  if (sweep) {
+    const points = curve(key), all = sweep.points, lo = all[0].v, hi = all[all.length - 1].v;
+    const top = 14, base = h - 16, max = niceMax(Math.max(1, ...points.map((p) => p.mean + p.error)));
+    const X = (v) => 5 + ((v - lo) / (hi - lo || 1)) * (w - 10), Y = (v) => base - (v / max) * (base - top);
+    g.font = '12px Bahnschrift, "DIN Alternate", system-ui, sans-serif';
+    g.fillStyle = '#a9b3bb';
+    if (points.length) g.fillText(number(max), 0, 10);
+    g.fillText(sweep.text(lo), 0, h - 3);
+    g.textAlign = 'right'; g.fillText(sweep.text(hi), w, h - 3); g.textAlign = 'left';
+    g.strokeStyle = '#2d343a'; g.lineWidth = 1;
+    g.beginPath(); for (const y of [top, base]) { g.moveTo(0, y + 0.5); g.lineTo(w, y + 0.5); } g.stroke();
+    // The value in use now.
+    g.setLineDash([3, 3]); g.strokeStyle = '#6b7780';
+    g.beginPath(); g.moveTo(X(sweep.now), top); g.lineTo(X(sweep.now), base); g.stroke(); g.setLineDash([]);
+    if (points.length) {
+      g.fillStyle = 'rgba(106, 169, 233, 0.25)';
+      g.beginPath();
+      points.forEach((p) => g.lineTo(X(p.v), Y(p.mean + 2 * p.error)));
+      [...points].reverse().forEach((p) => g.lineTo(X(p.v), Y(Math.max(0, p.mean - 2 * p.error))));
+      g.fill();
+      g.strokeStyle = '#6aa9e9'; g.lineWidth = 2; g.lineJoin = 'round';
+      g.beginPath(); points.forEach((p) => g.lineTo(X(p.v), Y(p.mean))); g.stroke();
+      let mark = sweep[key] && points.find((p) => p.v === sweep[key].best);
+      if (sweep.s.key && sweep.flow) mark = points.find((p) => p.v === sweep.flow.best);
+      if (curveHover !== null) {
+        mark = points.reduce((a, b) => (Math.abs(X(b.v) - curveHover) < Math.abs(X(a.v) - curveHover) ? b : a));
+        g.strokeStyle = '#a9b3bb'; g.lineWidth = 1;
+        g.beginPath(); g.moveTo(X(mark.v), top); g.lineTo(X(mark.v), base); g.stroke();
+      }
+      if (mark) {
+        g.fillStyle = '#eef1f3'; g.beginPath(); g.arc(X(mark.v), Y(mark.mean), 4, 0, 7); g.fill();
+        caption = `${label}, ${curveHover === null ? 'best ' : ''}${sweep.text(mark.v)}: ${number(mark.mean)} ${unit}`;
+      }
+    }
+  }
+  $(id + 'Label').textContent = caption;
+}
+function drawCurves() {
+  drawCurve('flowCurve', 'flow', 'Flow', 'cars/h');
+  drawCurve('speedCurve', 'speed', 'Average speed', 'km/h');
+}
+for (const id of ['flowCurve', 'speedCurve']) {
+  $(id).addEventListener('pointermove', (e) => { curveHover = e.offsetX; drawCurves(); });
+  $(id).addEventListener('pointerleave', () => { curveHover = null; drawCurves(); });
+}
+let controlsOpen = false; // small display: open the controls again after the optimiser
+$('optimise').addEventListener('click', () => {
+  controlsOpen = $('inside').classList.contains('open');
+  $('inside').classList.remove('open');
+  $('inside').classList.add('optimise');
+  $('what').querySelector('[value=willingness]').disabled = model.lanes === 1;
+  if ($('what').value === 'willingness' && model.lanes === 1) $('what').value = 'time';
+  clearSweep();
+  $('what').focus();
+});
+$('back').addEventListener('click', () => { stopSweep(); $('inside').classList.remove('optimise'); $('inside').classList.toggle('open', controlsOpen); $('optimise').focus(); });
+$('run').addEventListener('click', startSweep);
+$('what').addEventListener('change', clearSweep);
+
 $('pause').addEventListener('click', () => { paused = !paused; showControls(); });
 $('brake').addEventListener('click', () => model.disturb(model.cars[Math.floor(Math.random() * model.cars.length)]));
 $('reset').addEventListener('click', reset);
@@ -561,7 +760,13 @@ function reset() {
   showControls();
   showResults();
 }
-addEventListener('resize', () => { geo = measure(); model.setLength(geo.total / PX_PER_M); showControls(); showResults(); });
+addEventListener('resize', () => {
+  geo = measure();
+  const old = model.length;
+  model.setLength(geo.total / PX_PER_M);
+  if (sweep && model.length !== old) clearSweep(); // the results are for the old circuit
+  showControls(); showResults(); drawCurves();
+});
 
 let last = 0, lastText = 0;
 function frame(now) {
