@@ -22,10 +22,10 @@ function run(m, seconds, dt = 0.05) {
 }
 
 // Steady traffic: no overlap, and the guard is not necessary.
-for (const length of [850, 2500]) for (const lanes of [1, 2, 3]) for (const perKm of [10, 25, 40, 70]) for (const followingTime of [0.5, 1.5, 4]) {
-  const m = new Model(length, lanes, { followingTime }, (perKm / 1000) * lanes);
+for (const length of [850, 2500]) for (const lanes of [1, 2, 3]) for (const perKm of [10, 25, 40, 70]) for (const followingTime of [0.5, 1.5, 4]) for (const manual of [0, 1]) {
+  const m = new Model(length, lanes, { followingTime, manual }, (perKm / 1000) * lanes);
   const r = run(m, 400);
-  console.log(length, lanes, perKm, followingTime, JSON.stringify(r));
+  console.log(length, lanes, perKm, followingTime, manual, JSON.stringify(r));
   assert.equal(r.guards, 0, 'the overlap guard acted');
 }
 
@@ -35,6 +35,22 @@ for (const lanes of [2, 3]) {
   console.log(lanes, 'lanes, changes/min at 0, 50, 100 %:', changes);
   assert(changes[0] === 0 && changes[1] > 0 && changes[2] > changes[1]);
 }
+
+// A close group on an empty road: manual drivers slow down more toward the back. Other drivers do not.
+function group(manual, runs = 100) {
+  const lowest = Array(8).fill(0);
+  for (let k = 0; k < runs; k++) {
+    const m = new Model(10000, 1, { followingTime: 0.8, manual }, 8 / 10000);
+    const cars = [...m.cars], low = cars.map(() => Infinity);
+    cars.forEach((c, i) => Object.assign(c, { s: 5000 - i * 45, v: 27, z: i ? 1 : 0 }));
+    for (let t = 0; t < 110; t += 0.05) { m.step(0.05); cars.forEach((c, i) => { low[i] = Math.min(low[i], c.v); }); }
+    low.forEach((v, i) => { lowest[i] += (v * 3.6) / runs; });
+  }
+  return lowest.map(Math.round);
+}
+const cruise = group(0), manual = group(1);
+console.log('lowest km/h in a close group, first car to last car:', { cruise, manual });
+assert(cruise[0] - cruise[7] < 6 && manual[0] - manual[7] > 6);
 
 // Opened lanes get an equal share, and no car is lost.
 for (const [from, to] of [[1, 2], [1, 3], [2, 3]]) {
@@ -55,7 +71,7 @@ for (let i = 0; i < 300; i++) {
     () => m.setLanes(1 + Math.floor(r * 3)),
     () => m.setLength(400 + r * 3000),
     () => m.disturb(m.cars[Math.floor(r * m.cars.length)]),
-    () => Object.assign(m.params, { followingTime: 0.5 + r * 3.5, desiredSpeed: 6 + Math.random() * 30, variation: Math.random() * 0.4, willingness: Math.random() }),
+    () => Object.assign(m.params, { followingTime: 0.5 + r * 3.5, desiredSpeed: 6 + Math.random() * 30, variation: Math.random() * 0.4, willingness: Math.random(), manual: Math.random() }),
   ][i % 5]();
   check(m);
   run(m, 10, 0.05);

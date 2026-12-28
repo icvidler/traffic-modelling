@@ -80,7 +80,7 @@ legend { float: left; margin-right: auto; padding: 0; }
   .key { margin-top: 10px; }
   .open#inside { gap: 8px; }
   .open .field { margin: 0; }
-  .open .field input { height: 22px; }
+  .open .field input { height: 20px; }
   .open fieldset { margin-bottom: 4px; }
   .open #controls button { min-height: 36px; }
 }
@@ -131,9 +131,16 @@ const NOISE_TIME = 4;       // how long an error lasts, s
 const MERGE_TIME = 0.5;     // part of the following time that drivers accept during a merge
 const MERGE_RECOVERY = 8;   // time to go back to the full following time, s
 const LOOK_AHEAD = 150;     // distance in which drivers compare the lanes, m
+// Manual drivers: they ease off at random, react late, and slow down more than necessary.
+const EASE_OFF = 0.5;       // slowing when the driver releases the accelerator, m/s²
+const EASE_INTERVAL = 60;   // mean time between two ease-offs, s
+const EASE_TIME = 3;        // mean duration of an ease-off, s
+const REACTION_TIME = 0.6;  // delay before the car follows the driver's intention, s
+const OVERREACTION = 0.8;   // extra braking of a driver who is very close; none at CALM_TIME or more
+const CALM_TIME = 2;        // time gap at which a driver does not overreact, s
 const MAX_DENSITY = 0.08;   // cars per metre in each lane
 const START_DENSITY = 0.035;
-const DEFAULTS = { followingTime: 1.2, desiredSpeed: 100 / 3.6, variation: 0.15, willingness: 0.5 };
+const DEFAULTS = { followingTime: 1.2, desiredSpeed: 100 / 3.6, variation: 0.15, willingness: 0.5, manual: 0 };
 
 class Model {
   constructor(length, lanes = 2, params = {}, density = START_DENSITY * lanes) {
@@ -154,7 +161,7 @@ class Model {
     }
   }
   newCar(s, lane) {
-    return { s, lane, y: lane, v: 0, z: Math.random() * 2 - 1, noise: 0, brake: 0, patience: 1, wait: Math.random() * 4 };
+    return { s, lane, y: lane, v: 0, z: Math.random() * 2 - 1, noise: 0, brake: 0, patience: 1, type: Math.random(), ease: Math.random() * EASE_INTERVAL, felt: 0, wait: Math.random() * 4 };
   }
   get maxCars() { return Math.max(1, Math.floor(this.length * MAX_DENSITY * this.lanes)); }
   get target() { return Math.min(this.maxCars, Math.max(1, Math.round(this.density * this.length))); }
@@ -210,6 +217,7 @@ class Model {
         c.noise += (-c.noise * dt) / NOISE_TIME + NOISE * Math.sqrt((2 * dt) / NOISE_TIME) * (Math.random() + Math.random() + Math.random() - 1.5) * 2;
         c.patience += ((1 - c.patience) * dt) / MERGE_RECOVERY;
         let a = this.accel(c, row[(i + 1) % n]) + c.noise * Math.min(1, c.v / 5);
+        if (c.type < this.params.manual) a = this.react(c, row[(i + 1) % n], a, dt);
         if (c.brake > 0) { a = Math.min(a, -6); c.brake -= dt; }
         const v = Math.max(0, c.v + Math.max(-MAX_BRAKE, a) * dt);
         return { v, dx: ((c.v + v) / 2) * dt, gap: this.gap(c, row[(i + 1) % n]) };
@@ -225,6 +233,22 @@ class Model {
     if (this.lanes > 1 && this.params.willingness > 0) this.changeLanes(dt);
     for (const c of this.cars) c.y += Math.sign(c.lane - c.y) * Math.min(Math.abs(c.lane - c.y), dt / 1.5);
     while (this.changes.length && this.changes[0] < this.time - 60) this.changes.shift();
+  }
+
+  // Change the ideal acceleration into that of a manual driver.
+  react(car, front, ideal, dt) {
+    const timeGap = this.gap(car, front) / Math.max(1, car.v);
+    if (ideal < 0) ideal *= 1 + OVERREACTION * Math.max(0, 1 - timeGap / CALM_TIME);
+    car.ease -= dt; // above zero: time to the next ease-off; below zero: the driver eases off
+    if (car.ease < 0) {
+      ideal = Math.min(ideal, -EASE_OFF);
+      if (Math.random() < dt / EASE_TIME) car.ease = -Math.log(1 - Math.random()) * EASE_INTERVAL;
+    }
+    ideal = Math.max(-MAX_BRAKE, ideal);
+    car.felt += (ideal - car.felt) * Math.min(1, dt / REACTION_TIME);
+    // In an emergency, the driver brakes immediately.
+    if (!this.canFollow(car, front)) car.felt = Math.min(car.felt, ideal);
+    return car.felt;
   }
 
   // Speed that a driver expects in a lane: the mean speed of the cars ahead.
@@ -461,6 +485,7 @@ const SLIDERS = [
   { id: 'desired', label: 'Desired speed', min: 20, max: 130, step: 5, ...param('desiredSpeed', 3.6), show: (v) => Math.round(v) + ' km/h' },
   { id: 'variation', label: 'Driver variation', min: 0, max: 40, step: 1, ...param('variation', 100), show: (v) => '±' + Math.round(v) + ' %' },
   { id: 'willingness', label: 'Lane change willingness', min: 0, max: 100, step: 5, ...param('willingness', 100), show: (v) => Math.round(v) + ' %' },
+  { id: 'manual', label: 'Drivers without cruise control', min: 0, max: 100, step: 5, ...param('manual', 100), show: (v) => Math.round(v) + ' %' },
 ];
 for (const s of SLIDERS) {
   const div = document.createElement('div');

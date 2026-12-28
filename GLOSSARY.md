@@ -33,6 +33,13 @@ _Avoid_: Following distance, headway
 How small an advantage is sufficient for a driver to change lanes. At zero, no driver changes lanes.
 _Avoid_: Lane change rate, lane change frequency
 
+**Manual Driver**:
+A driver without cruise control, who eases off at random, reacts late, and slows down more than necessary when close to the car in front.
+_Avoid_: Human driver, inattentive driver
+
+**Ease-off**:
+A short time in which a manual driver releases the accelerator without a cause in the traffic.
+
 ### Results
 
 **Flow**:
