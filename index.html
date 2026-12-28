@@ -452,11 +452,11 @@ function niceMax(v) {
   const p = 10 ** Math.floor(Math.log10(Math.max(1, v)));
   return [1, 2, 3, 4, 5, 6, 8, 10].find((m) => m * p >= v) * p;
 }
+let hover = null; // pointer position, shared by the two graphs, which have the same width
 function makeChart(name, key, label) {
   const canvas = $(name + 'Chart'), g = canvas.getContext('2d');
-  let hover = null;
-  canvas.addEventListener('pointermove', (e) => { hover = e.offsetX; draw(); });
-  canvas.addEventListener('pointerleave', () => { hover = null; draw(); });
+  canvas.addEventListener('pointermove', (e) => { hover = e.offsetX; drawCharts(); });
+  canvas.addEventListener('pointerleave', () => { hover = null; drawCharts(); });
   function draw() {
     const [w, h] = fitCanvas(canvas, g);
     const top = 16, base = h - 1, max = niceMax(Math.max(1, ...history.map((p) => p[key])) * 1.02);
@@ -482,12 +482,13 @@ function makeChart(name, key, label) {
   return draw;
 }
 const charts = [makeChart('flow', 'flow', 'Flow'), makeChart('speed', 'speed', 'Average speed')];
+const drawCharts = () => charts.forEach((draw) => draw());
 function showResults() {
   $('flow').textContent = number(model.flow * 3600);
   $('speed').textContent = number(model.meanSpeed * 3.6);
   $('changes').textContent = number(model.changesPerMinute);
   $('length').textContent = (model.length / 1000).toFixed(1) + ' km';
-  charts.forEach((draw) => draw());
+  drawCharts();
   showCount();
 }
 
