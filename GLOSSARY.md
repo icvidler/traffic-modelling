@@ -11,7 +11,7 @@ The closed loop of road that all cars travel around in one direction.
 _Avoid_: Track, route
 
 **Lane**:
-One of the one or two parallel paths on the circuit. All lanes go in the same direction.
+One of the one to three parallel paths on the circuit. All lanes go in the same direction.
 
 **Density**:
 The number of cars for each unit length of circuit.
