@@ -50,4 +50,4 @@ _Avoid_: Throughput, volume
 A group of stopped or almost stopped cars that moves backward through the traffic.
 
 **Disturbance**:
-A short, hard brake that the user causes on one car.
+A short, hard brake that the user causes on one car. The car loses 30 to 50 % of its speed, but does not stop.

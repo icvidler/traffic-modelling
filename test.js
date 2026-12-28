@@ -37,20 +37,32 @@ for (const lanes of [2, 3]) {
 }
 
 // A close group on an empty road: manual drivers slow down more toward the back. Other drivers do not.
-function group(manual, runs = 100) {
+function group(manual, followingTime, runs = 100) {
   const lowest = Array(8).fill(0);
   for (let k = 0; k < runs; k++) {
-    const m = new Model(10000, 1, { followingTime: 0.8, manual }, 8 / 10000);
+    const m = new Model(10000, 1, { followingTime, manual }, 8 / 10000);
     const cars = [...m.cars], low = cars.map(() => Infinity);
-    cars.forEach((c, i) => Object.assign(c, { s: 5000 - i * 45, v: 27, z: i ? 1 : 0 }));
+    cars.forEach((c, i) => Object.assign(c, { s: 5000 - i * (4.6 + 1.43 * (2 + 27 * followingTime)), v: 27, z: i ? 1 : 0 }));
     for (let t = 0; t < 110; t += 0.05) { m.step(0.05); cars.forEach((c, i) => { low[i] = Math.min(low[i], c.v); }); }
     low.forEach((v, i) => { lowest[i] += (v * 3.6) / runs; });
   }
   return lowest.map(Math.round);
 }
-const cruise = group(0), manual = group(1);
-console.log('lowest km/h in a close group, first car to last car:', { cruise, manual });
-assert(cruise[0] - cruise[7] < 6 && manual[0] - manual[7] > 6);
+const cruise = group(0, 0.5), close = group(1, 0.5), calm = group(1, 2);
+console.log('lowest km/h in a close group, first car to last car:', JSON.stringify({ cruise, close, calm }));
+assert(cruise[0] - cruise[7] < 6 && close[0] - close[7] > 15 && calm[7] - close[7] > 10);
+
+// A disturbance takes 30 to 50 % of the speed, and then the car accelerates again.
+for (const desiredSpeed of [6, 28, 36]) for (const manual of [0, 1]) for (let k = 0; k < 20; k++) {
+  const m = new Model(5000, 1, { desiredSpeed, manual }, 1 / 5000), c = m.cars[0];
+  for (let t = 0; t < 60; t += 0.05) m.step(0.05);
+  c.ease = 1000;
+  const before = c.v;
+  let low = before, after = 0;
+  m.disturb(c);
+  for (let t = 0; t < 60; t += 0.05) { m.step(0.05); low = Math.min(low, c.v); if (c.brake <= 0) after = Math.max(after, c.v); }
+  assert(low / before > 0.49 && low / before < 0.71 && after > low * 1.2, `disturbance: ${before} to ${low}, then ${after}`);
+}
 
 // Opened lanes get an equal share, and no car is lost.
 for (const [from, to] of [[1, 2], [1, 3], [2, 3]]) {

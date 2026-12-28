@@ -113,7 +113,7 @@ legend { float: left; margin-right: auto; padding: 0; }
     <div id="sliders"></div>
     <fieldset id="lanes"><legend>Lanes</legend></fieldset>
     <fieldset id="rate"><legend>Simulation speed</legend></fieldset>
-    <div class="last"><button id="reset">Reset</button><p class="hint">Tap a car on the road to make it brake hard.</p></div>
+    <div class="last"><button id="reset">Reset</button><p class="hint">Tap a car on the road to make it lose 30–50 % of its speed.</p></div>
   </section>
   <div id="actions"><button id="pause">Pause</button><button id="brake">Brake one car</button><button id="open" class="compact" aria-expanded="false" aria-controls="controls">Controls</button></div>
 </div></main>
@@ -137,6 +137,7 @@ const EASE_INTERVAL = 60;   // mean time between two ease-offs, s
 const EASE_TIME = 3;        // mean duration of an ease-off, s
 const REACTION_TIME = 0.6;  // delay before the car follows the driver's intention, s
 const OVERREACTION = 0.8;   // extra braking of a driver who is very close; none at CALM_TIME or more
+const ALARM = 4;            // how much a very close driver increases the following time when the front car slows
 const CALM_TIME = 2;        // time gap at which a driver does not overreact, s
 const MAX_DENSITY = 0.08;   // cars per metre in each lane
 const START_DENSITY = 0.035;
@@ -218,7 +219,11 @@ class Model {
         c.patience += ((1 - c.patience) * dt) / MERGE_RECOVERY;
         let a = this.accel(c, row[(i + 1) % n]) + c.noise * Math.min(1, c.v / 5);
         if (c.type < this.params.manual) a = this.react(c, row[(i + 1) % n], a, dt);
-        if (c.brake > 0) { a = Math.min(a, -6); c.brake -= dt; }
+        if (c.brake > 0) {
+          // Brake to the lower speed, then hold it until the time ends.
+          a = Math.min(a, Math.min(0, Math.max(-6, (c.slowTo - c.v) / dt)));
+          if (c.v <= c.slowTo + 0.01) c.brake -= dt;
+        }
         const v = Math.max(0, c.v + Math.max(-MAX_BRAKE, a) * dt);
         return { v, dx: ((c.v + v) / 2) * dt, gap: this.gap(c, row[(i + 1) % n]) };
       });
@@ -238,7 +243,11 @@ class Model {
   // Change the ideal acceleration into that of a manual driver.
   react(car, front, ideal, dt) {
     const timeGap = this.gap(car, front) / Math.max(1, car.v);
-    if (ideal < 0) ideal *= 1 + OVERREACTION * Math.max(0, 1 - timeGap / CALM_TIME);
+    const closeness = Math.max(0, 1 - timeGap / CALM_TIME);
+    if (ideal < 0) ideal *= 1 + OVERREACTION * closeness;
+    // A close driver who sees the front car slow down opens a larger gap for some seconds.
+    // This does not apply immediately after a lane change, when short gaps are normal.
+    if (car.v - front.v > 0.5 && car.patience > 0.9) car.patience = Math.max(car.patience, 1 + ALARM * closeness);
     car.ease -= dt; // above zero: time to the next ease-off; below zero: the driver eases off
     if (car.ease < 0) {
       ideal = Math.min(ideal, -EASE_OFF);
@@ -359,7 +368,12 @@ class Model {
     this.sync();
   }
 
-  disturb(car) { if (car) car.brake = 3; }
+  // Brake one car: it loses 30 to 50 % of its speed.
+  disturb(car) {
+    if (!car || car.brake > 0) return;
+    car.brake = 1;
+    car.slowTo = car.v * (0.5 + 0.2 * Math.random());
+  }
 }
 </script>
 
