@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15181b">
+<title>Traffic model</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%2315181b'/><rect x='2' y='5' width='12' height='6' rx='2' fill='%2344cf8c'/></svg>">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #15181b; --panel: #1e2327; --line: #394148;
+  --ink: #eef1f3; --ink2: #a9b3bb;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); }
+body { font: 15px/1.35 Bahnschrift, "DIN Alternate", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+#road { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: manipulation; }
+/* The circuit is drawn on the edge of this box. */
+#area {
+  position: fixed; pointer-events: none;
+  top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom)); left: max(16px, env(safe-area-inset-left));
+  display: flex; align-items: center; justify-content: center; padding: 28px;
+}
+#inside { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 56px; width: min(820px, 100%); }
+#inside > *, #inside button { pointer-events: auto; }
+h1 { font-size: 22px; font-weight: 600; margin: 0 0 16px; }
+.metric { margin: 0 0 18px; }
+.metric h2, .small dt { font-size: 14px; font-weight: 400; color: var(--ink2); margin: 0; }
+.metric p { margin: 0; font-size: 34px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.metric p small { font-size: 15px; color: var(--ink2); }
+.metric canvas { display: block; width: 100%; height: 64px; margin-top: 4px; }
+.small { display: flex; gap: 32px; margin: 0; }
+.small dd { margin: 0; font-size: 22px; font-variant-numeric: tabular-nums; }
+.key { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; font-size: 13px; color: var(--ink2); }
+.key i { flex: 1; max-width: 110px; height: 5px; border-radius: 3px; background: linear-gradient(90deg, #e0444a, #f0b03c, #44cf8c); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+button {
+  font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; min-height: 40px; padding: 0 14px; cursor: pointer; touch-action: manipulation;
+}
+button:hover { border-color: var(--ink2); }
+button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.field { margin-bottom: 12px; }
+.field label { display: flex; justify-content: space-between; gap: 12px; }
+.field output { font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; height: 28px; margin: 0; accent-color: var(--ink); touch-action: pan-y; }
+fieldset { border: 0; margin: 0 0 12px; padding: 0; display: flex; align-items: center; gap: 8px; }
+legend { float: left; margin-right: auto; padding: 0; }
+.hint { font-size: 13px; color: var(--ink2); margin: 12px 0 0; }
+.compact { display: none; }
+
+@media (max-width: 760px), (max-height: 640px) {
+  .compact { display: inline-block; }
+  #inside { grid-template-columns: 1fr; max-width: 420px; }
+  #area { padding: 24px; }
+  #controls {
+    display: none; position: fixed; z-index: 1; left: 0; right: 0; bottom: 0; max-height: 56%; overflow-y: auto;
+    background: var(--panel); border-top: 1px solid var(--line); border-radius: 16px 16px 0 0;
+    padding: 16px max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  }
+  #controls.open { display: block; }
+  #controls .field { margin-bottom: 6px; }
+  #controls .row { position: sticky; bottom: calc(-1 * max(16px, env(safe-area-inset-bottom))); margin-top: 0; padding: 10px 0 max(16px, env(safe-area-inset-bottom)); background: var(--panel); }
+  #controls .hint { margin: 0; }
+  #controls button { background: var(--bg); }
+  #controls button[aria-pressed=true] { background: var(--ink); }
+}
+@media (max-height: 640px) {
+  #inside { max-width: 620px; }
+  #results { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
+  h1 { display: none; }
+  .metric { margin-bottom: 8px; }
+  .metric p { font-size: 26px; }
+  .metric canvas { height: 48px; }
+  .key, .row { margin-top: 8px; }
+}
+</style>
+</head>
+<body>
+<canvas id="road" role="img" aria-label="Top view of cars on the circuit"></canvas>
+<main id="area"><div id="inside">
+  <section id="results">
+    <h1>Traffic model</h1>
+    <div class="metric"><h2 id="flowLabel">Flow</h2><p><span id="flow">0</span> <small>cars/h</small></p><canvas id="flowChart" role="img" aria-label="Flow in the last 5 minutes"></canvas></div>
+    <div class="metric"><h2 id="speedLabel">Average speed</h2><p><span id="speed">0</span> <small>km/h</small></p><canvas id="speedChart" role="img" aria-label="Average speed in the last 5 minutes"></canvas></div>
+    <dl class="small">
+      <div><dt>Lane changes/min</dt><dd id="changes">0</dd></div>
+      <div><dt>Circuit</dt><dd id="length"></dd></div>
+    </dl>
+    <div>
+      <p class="key">Stopped <i></i> Desired speed</p>
+      <div class="row"><button id="pause">Pause</button><button id="open" class="compact" aria-expanded="false" aria-controls="controls">Controls</button></div>
+    </div>
+  </section>
+  <section id="controls" aria-label="Controls">
+    <div id="sliders"></div>
+    <fieldset id="lanes"><legend>Lanes</legend></fieldset>
+    <fieldset id="rate"><legend>Simulation speed</legend></fieldset>
+    <div class="row"><button id="brake">Brake one car</button><button id="reset">Reset</button><button id="close" class="compact">Close</button></div>
+    <p class="hint">Tap a car on the road to make it brake hard.</p>
+  </section>
+</div></main>
+
+<script id="model">
+// Units: metres and seconds. The terms are in GLOSSARY.md.
+const CAR_LENGTH = 4.6;
+const MIN_GAP = 2;          // gap between stopped cars
+const ACCEL = 0.7;          // comfortable acceleration; lower values make traffic less stable
+const DECEL = 1.8;          // comfortable braking
+const MAX_BRAKE = 9;        // physical braking limit
+const SAFE_BRAKE = 3;       // most braking that a lane change may force on a driver
+const NOISE = 0.25;         // size of the random driver error, m/s²
+const NOISE_TIME = 4;       // how long an error lasts, s
+const MERGE_TIME = 0.5;     // part of the following time that drivers accept during a merge
+const MERGE_RECOVERY = 8;   // time to go back to the full following time, s
+const LOOK_AHEAD = 150;     // distance in which drivers compare the lanes, m
+const MAX_DENSITY = 0.08;   // cars per metre in each lane
+const START_DENSITY = 0.035;
+const DEFAULTS = { followingTime: 1.2, desiredSpeed: 100 / 3.6, variation: 0.15, willingness: 0.5 };
+
+class Model {
+  constructor(length, lanes = 2, params = {}, density = START_DENSITY * lanes) {
+    this.length = length;
+    this.lanes = lanes;
+    this.params = { ...DEFAULTS, ...params };
+    this.density = density; // wanted cars per metre, all lanes
+    this.time = 0;
+    this.changes = [];      // times of recent lane changes
+    this.guards = 0;        // times that the overlap guard had to act
+    this.cars = [];
+    const n = this.target;
+    for (let i = 0; i < n; i++) {
+      const car = this.newCar((i * length) / n, i % lanes);
+      const gap = Math.max(0, (length * lanes) / n - CAR_LENGTH - MIN_GAP);
+      car.v = 0.85 * Math.min(this.desired(car), gap / Math.max(1, this.params.followingTime));
+      this.cars.push(car);
+    }
+  }
+  newCar(s, lane) {
+    return { s, lane, y: lane, v: 0, z: Math.random() * 2 - 1, noise: 0, brake: 0, patience: 1, wait: Math.random() * 4 };
+  }
+  get maxCars() { return Math.max(1, Math.floor(this.length * MAX_DENSITY * this.lanes)); }
+  get target() { return Math.min(this.maxCars, Math.max(1, Math.round(this.density * this.length))); }
+  desired(car) { return this.params.desiredSpeed * (1 + this.params.variation * car.z); }
+  get meanSpeed() { return this.cars.reduce((t, c) => t + c.v, 0) / (this.cars.length || 1); }
+  get flow() { return (this.cars.length / this.length) * this.meanSpeed; } // cars per second
+  get changesPerMinute() { return (this.changes.length * 60) / Math.min(60, Math.max(10, this.time)); }
+
+  // Gap from the front of car a to the rear of car b.
+  gap(a, b) {
+    if (a === b) return this.length - CAR_LENGTH;
+    let d = b.s - a.s;
+    if (d < 0) d += this.length;
+    return d - CAR_LENGTH;
+  }
+  rows() {
+    const rows = Array.from({ length: this.lanes }, () => []);
+    for (const c of this.cars) rows[c.lane].push(c);
+    for (const r of rows) r.sort((a, b) => a.s - b.s);
+    return rows;
+  }
+  // The cars behind and in front of position s in one lane.
+  neighbours(row, s) {
+    let i = row.findIndex((c) => c.s > s);
+    if (i < 0) i = row.length;
+    return { i, front: row[i % row.length], back: row[(i - 1 + row.length) % row.length] };
+  }
+  // Intelligent Driver Model.
+  accel(car, front, patience = car.patience) {
+    const gap = front ? Math.max(0.1, this.gap(car, front)) : Infinity;
+    const dv = front ? car.v - front.v : 0;
+    const wanted = MIN_GAP + Math.max(0, car.v * this.params.followingTime * patience + (car.v * dv) / (2 * Math.sqrt(ACCEL * DECEL)));
+    const free = Math.max(-DECEL, ACCEL * (1 - (car.v / this.desired(car)) ** 4));
+    return Math.max(-MAX_BRAKE, free - ACCEL * (wanted / gap) ** 2);
+  }
+  // True if a car that follows can always stop in time.
+  canFollow(back, front, minGap = MIN_GAP) {
+    return this.gap(back, front) >= minGap + Math.max(0, back.v ** 2 - front.v ** 2) / (2 * (MAX_BRAKE - 2));
+  }
+  fits(car, row, minGap) {
+    if (!row.length) return true;
+    const { front, back } = this.neighbours(row, car.s);
+    return this.canFollow(car, front, minGap) && this.canFollow(back, car, minGap);
+  }
+
+  step(dt) {
+    this.time += dt;
+    this.sync();
+    const rows = this.rows();
+    for (const row of rows) {
+      const n = row.length;
+      const moves = row.map((c, i) => {
+        c.noise += (-c.noise * dt) / NOISE_TIME + NOISE * Math.sqrt((2 * dt) / NOISE_TIME) * (Math.random() + Math.random() + Math.random() - 1.5) * 2;
+        c.patience += ((1 - c.patience) * dt) / MERGE_RECOVERY;
+        let a = this.accel(c, row[(i + 1) % n]) + c.noise * Math.min(1, c.v / 5);
+        if (c.brake > 0) { a = Math.min(a, -6); c.brake -= dt; }
+        const v = Math.max(0, c.v + Math.max(-MAX_BRAKE, a) * dt);
+        return { v, dx: ((c.v + v) / 2) * dt, gap: this.gap(c, row[(i + 1) % n]) };
+      });
+      // Overlap guard. Two passes, because the lane is a loop.
+      if (n > 1) for (let k = 2 * n - 1; k >= 0; k--) {
+        const m = moves[k % n], front = moves[(k + 1) % n];
+        const limit = Math.max(0, m.gap + front.dx - 0.3);
+        if (m.dx > limit) { m.dx = limit; m.v = Math.min(m.v, front.v); this.guards++; }
+      }
+      row.forEach((c, i) => { c.v = moves[i].v; c.s = (c.s + moves[i].dx) % this.length; });
+    }
+    if (this.lanes === 2 && this.params.willingness > 0) this.changeLanes(dt);
+    for (const c of this.cars) c.y += Math.sign(c.lane - c.y) * Math.min(Math.abs(c.lane - c.y), dt / 1.5);
+    while (this.changes.length && this.changes[0] < this.time - 60) this.changes.shift();
+  }
+
+  // Speed that a driver expects in a lane: the mean speed of the cars ahead.
+  laneSpeed(car, row, first) {
+    const wanted = this.desired(car);
+    let total = 0, n = 0;
+    for (; n < row.length; n++) {
+      const other = row[(first + n) % row.length];
+      if (other === car || this.gap(car, other) > LOOK_AHEAD) break;
+      total += other.v;
+    }
+    return n ? Math.min(wanted, total / n) : wanted;
+  }
+
+  // Change lanes if it is safe and the other lane is sufficiently faster.
+  changeLanes(dt) {
+    const w = this.params.willingness;
+    const advantage = 0.2 + 3 * (1 - w) ** 2; // m/s
+    const rows = this.rows();
+    for (const c of this.cars) {
+      if ((c.wait -= dt) > 0 || c.brake > 0) continue;
+      c.wait = 0.5;
+      const from = rows[c.lane], to = rows[1 - c.lane];
+      const here = from.indexOf(c);
+      const { i, front, back } = this.neighbours(to, c.s);
+      if (this.laneSpeed(c, to, i) - this.laneSpeed(c, from, here + 1) <= advantage) continue;
+      if (!this.fits(c, to, MIN_GAP)) continue;
+      if (back && (this.accel(back, c, MERGE_TIME) < -SAFE_BRAKE || this.accel(c, front, MERGE_TIME) < -SAFE_BRAKE)) continue;
+      from.splice(here, 1);
+      to.splice(i, 0, c);
+      c.lane = 1 - c.lane;
+      c.wait = 2 + 6 * (1 - w);
+      c.patience = MERGE_TIME;
+      if (back) back.patience = MERGE_TIME;
+      this.changes.push(this.time);
+    }
+  }
+
+  // Add or remove cars until the number is correct. A car that has no room waits.
+  sync() {
+    while (this.cars.length > this.target) this.cars.splice(Math.floor(Math.random() * this.cars.length), 1);
+    while (this.cars.length < this.target && this.insert());
+  }
+  insert() {
+    const rows = this.rows();
+    const places = [];
+    rows.forEach((row, lane) => {
+      if (!row.length) places.push({ lane, s: 0, v: this.params.desiredSpeed / 2, gap: this.length });
+      row.forEach((c, i) => {
+        const front = row[(i + 1) % row.length], gap = this.gap(c, front);
+        if (gap >= CAR_LENGTH + 2) places.push({ lane, s: (c.s + (gap + CAR_LENGTH) / 2) % this.length, v: front.v, gap });
+      });
+    });
+    places.sort((a, b) => b.gap - a.gap);
+    for (const p of places) {
+      const car = Object.assign(this.newCar(p.s, p.lane), { v: p.v });
+      if (this.fits(car, rows[p.lane], 0.9)) return this.cars.push(car);
+    }
+    return 0;
+  }
+
+  setCount(n) { this.density = n / this.length; this.sync(); }
+
+  setLanes(lanes) {
+    if (lanes === this.lanes) return;
+    const rows = this.rows();
+    this.lanes = lanes;
+    if (lanes === 2) {
+      // Open the second lane: every second car moves into it.
+      rows[0].forEach((c, i) => { c.lane = i % 2; });
+    } else {
+      // Close the second lane: cars merge if they fit; the others are removed.
+      const row = rows[0];
+      for (const c of rows[1]) {
+        if (row.length >= this.maxCars || !this.fits(c, row, 1)) continue;
+        c.lane = 0;
+        row.splice(row.length ? this.neighbours(row, c.s).i : 0, 0, c);
+      }
+      this.cars = row;
+      this.density = row.length / this.length;
+    }
+  }
+
+  // Change the circuit length and keep the density.
+  setLength(length) {
+    if (length >= this.length) {
+      for (const c of this.cars) c.s *= length / this.length;
+      this.length = length;
+    } else {
+      // Cut a piece out, so that the other gaps do not change.
+      this.length = length;
+      this.cars = this.cars.filter((c) => c.s < length);
+      for (const row of this.rows()) {
+        while (row.length > 1 && !this.canFollow(row[row.length - 1], row[0], 1)) {
+          this.cars.splice(this.cars.indexOf(row.pop()), 1);
+        }
+      }
+    }
+    this.sync();
+  }
+
+  disturb(car) { if (car) car.brake = 3; }
+}
+</script>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const PX_PER_M = 2.2, LANE_PX = 9, WINDOW = 300;
+const road = $('road'), ctx = road.getContext('2d');
+let model, geo, rate = 2, paused = false, spread = 1, history = [], nextSample = 0;
+
+// --- Circuit geometry -------------------------------------------------------
+function measure() {
+  const b = $('area').getBoundingClientRect();
+  const r = Math.max(36, Math.min(110, Math.min(b.width, b.height) * 0.2));
+  const w = Math.max(20, b.width - 2 * r), h = Math.max(20, b.height - 2 * r), arc = (Math.PI * r) / 2;
+  return { x: b.left, y: b.top, w, h, r, arc, total: 2 * (w + h) + 4 * arc };
+}
+// Point on the circuit, clockwise from the top left. `out` moves it to the outer side.
+function point(d, out) {
+  const { x, y, w, h, r, arc } = geo;
+  // For each side: start of the straight, direction, length.
+  const sides = [[x + r, y, 0, w], [x + w + 2 * r, y + r, 1, h], [x + r + w, y + h + 2 * r, 2, w], [x, y + r + h, 3, h]];
+  for (const [sx, sy, turn, len] of sides) {
+    const a = (turn * Math.PI) / 2, dx = Math.cos(a), dy = Math.sin(a);
+    if (d <= len) return { x: sx + dx * d + dy * out, y: sy + dy * d - dx * out, a };
+    d -= len;
+    if (d <= arc) {
+      const t = a + d / r, cx = sx + dx * len - dy * r, cy = sy + dy * len + dx * r;
+      return { x: cx + Math.sin(t) * (r + out), y: cy - Math.cos(t) * (r + out), a: t };
+    }
+    d -= arc;
+  }
+  return point(0, out);
+}
+const carPoint = (c) => point(c.s * PX_PER_M, (c.y - 0.5) * LANE_PX * spread);
+
+// --- Drawing ----------------------------------------------------------------
+const STOPS = [[224, 68, 74], [240, 176, 60], [68, 207, 140]];
+const COLOURS = Array.from({ length: 41 }, (_, i) => {
+  const t = i / 20, k = Math.min(1, Math.floor(t)), f = t - k;
+  return `rgb(${STOPS[k].map((v, j) => Math.round(v + (STOPS[k + 1][j] - v) * f))})`;
+});
+function fitCanvas(c, g) {
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  const W = Math.round(w * dpr), H = Math.round(h * dpr);
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  return [w, h];
+}
+function drawRoad() {
+  fitCanvas(road, ctx);
+  ctx.strokeStyle = '#4b555e';
+  ctx.lineWidth = 1.5;
+  for (const side of spread > 0.01 ? [-0.5, 0.5] : [0]) {
+    const o = side * LANE_PX * spread, { x, y, w, h, r } = geo;
+    ctx.beginPath();
+    ctx.roundRect(x - o, y - o, w + 2 * (r + o), h + 2 * (r + o), r + o);
+    ctx.stroke();
+  }
+  const L = CAR_LENGTH * PX_PER_M;
+  for (const c of model.cars) {
+    const p = carPoint(c);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.a);
+    ctx.fillStyle = COLOURS[Math.round(40 * Math.min(1, c.v / model.desired(c)))];
+    ctx.fillRect(-L, -2.5, L, 5); // s is the front of the car
+    if (c.brake > 0) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(-L - 2.5, -5, L + 5, 10); }
+    ctx.restore();
+  }
+}
+
+// --- Results ----------------------------------------------------------------
+const number = (n) => Math.round(n).toLocaleString('en');
+function niceMax(v) {
+  const p = 10 ** Math.floor(Math.log10(Math.max(1, v)));
+  return [1, 2, 3, 4, 5, 6, 8, 10].find((m) => m * p >= v) * p;
+}
+function makeChart(name, key, label) {
+  const canvas = $(name + 'Chart'), g = canvas.getContext('2d');
+  let hover = null;
+  canvas.addEventListener('pointermove', (e) => { hover = e.offsetX; draw(); });
+  canvas.addEventListener('pointerleave', () => { hover = null; draw(); });
+  function draw() {
+    const [w, h] = fitCanvas(canvas, g);
+    const top = 16, base = h - 1, max = niceMax(Math.max(1, ...history.map((p) => p[key])) * 1.02);
+    const X = (p) => w - 4 - ((model.time - p.t) / WINDOW) * (w - 4), Y = (p) => base - (p[key] / max) * (base - top);
+    g.font = '12px Bahnschrift, "DIN Alternate", system-ui, sans-serif';
+    g.fillStyle = '#a9b3bb';
+    if (history.length) g.fillText(number(max), 0, 11);
+    g.textAlign = 'right'; g.fillText('last 5 min', w, 11); g.textAlign = 'left';
+    g.strokeStyle = '#2d343a'; g.lineWidth = 1;
+    g.beginPath(); for (const y of [top, base]) { g.moveTo(0, y + 0.5); g.lineTo(w, y + 0.5); } g.stroke();
+    g.strokeStyle = '#6aa9e9'; g.lineWidth = 2; g.lineJoin = 'round';
+    g.beginPath(); history.forEach((p, i) => (i ? g.lineTo(X(p), Y(p)) : g.moveTo(X(p), Y(p)))); g.stroke();
+    let text = label;
+    if (hover !== null && history.length) {
+      const p = history.reduce((a, b) => (Math.abs(X(b) - hover) < Math.abs(X(a) - hover) ? b : a));
+      g.strokeStyle = '#a9b3bb'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(X(p), top); g.lineTo(X(p), base); g.stroke();
+      g.fillStyle = '#eef1f3'; g.beginPath(); g.arc(X(p), Y(p), 4, 0, 7); g.fill();
+      text = `${label}, ${Math.round(model.time - p.t)} s ago: ${number(p[key])}`;
+    }
+    $(name + 'Label').textContent = text;
+  }
+  return draw;
+}
+const charts = [makeChart('flow', 'flow', 'Flow'), makeChart('speed', 'speed', 'Average speed')];
+function showResults() {
+  $('flow').textContent = number(model.flow * 3600);
+  $('speed').textContent = number(model.meanSpeed * 3.6);
+  $('changes').textContent = number(model.changesPerMinute);
+  $('length').textContent = (model.length / 1000).toFixed(1) + ' km';
+  charts.forEach((draw) => draw());
+  showCount();
+}
+
+// --- Controls ---------------------------------------------------------------
+const param = (key, scale) => ({ get: () => model.params[key] * scale, set: (v) => { model.params[key] = v / scale; } });
+const SLIDERS = [
+  { id: 'count', label: 'Number of cars', min: 1, max: 1, step: 1, get: () => model.target, set: (v) => model.setCount(v), show: () => number(model.cars.length) },
+  { id: 'time', label: 'Following time', min: 0.5, max: 4, step: 0.1, ...param('followingTime', 1), show: (v) => v.toFixed(1) + ' s' },
+  { id: 'desired', label: 'Desired speed', min: 20, max: 130, step: 5, ...param('desiredSpeed', 3.6), show: (v) => Math.round(v) + ' km/h' },
+  { id: 'variation', label: 'Driver variation', min: 0, max: 40, step: 1, ...param('variation', 100), show: (v) => '±' + Math.round(v) + ' %' },
+  { id: 'willingness', label: 'Lane change willingness', min: 0, max: 100, step: 5, ...param('willingness', 100), show: (v) => Math.round(v) + ' %' },
+];
+for (const s of SLIDERS) {
+  const div = document.createElement('div');
+  div.className = 'field';
+  div.innerHTML = `<label for="${s.id}">${s.label} <output for="${s.id}"></output></label><input type="range" id="${s.id}" min="${s.min}" max="${s.max}" step="${s.step}">`;
+  $('sliders').append(div);
+  s.input = div.querySelector('input');
+  s.output = div.querySelector('output');
+  s.input.addEventListener('input', () => { s.set(+s.input.value); s.output.textContent = s.show(s.get()); });
+}
+function choices(id, options, pick) {
+  for (const [value, text] of options) {
+    const b = document.createElement('button');
+    b.textContent = text;
+    b.value = value;
+    b.addEventListener('click', () => { pick(value); showControls(); });
+    $(id).append(b);
+  }
+}
+choices('lanes', [[1, 'One'], [2, 'Two']], (v) => model.setLanes(v));
+choices('rate', [[1, '1×'], [2, '2×'], [5, '5×']], (v) => { rate = v; });
+function showCount() {
+  const s = SLIDERS[0];
+  s.input.max = model.maxCars;
+  s.input.value = s.get();
+  s.output.textContent = s.show();
+}
+function showControls() {
+  for (const s of SLIDERS) { s.input.value = s.get(); s.output.textContent = s.show(s.get()); }
+  showCount();
+  SLIDERS[4].input.disabled = model.lanes === 1;
+  for (const b of $('lanes').querySelectorAll('button')) b.setAttribute('aria-pressed', +b.value === model.lanes);
+  for (const b of $('rate').querySelectorAll('button')) b.setAttribute('aria-pressed', +b.value === rate);
+  $('pause').textContent = paused ? 'Continue' : 'Pause';
+}
+function openControls(open) {
+  $('controls').classList.toggle('open', open);
+  $('open').setAttribute('aria-expanded', open);
+}
+$('pause').addEventListener('click', () => { paused = !paused; showControls(); });
+$('open').addEventListener('click', () => openControls(!$('controls').classList.contains('open')));
+$('close').addEventListener('click', () => { openControls(false); $('open').focus(); });
+$('brake').addEventListener('click', () => model.disturb(model.cars[Math.floor(Math.random() * model.cars.length)]));
+$('reset').addEventListener('click', reset);
+road.addEventListener('pointerdown', (e) => {
+  let best = null, near = 28;
+  for (const c of model.cars) {
+    const p = carPoint(c), d = Math.hypot(p.x - e.clientX, p.y - e.clientY);
+    if (d < near) { near = d; best = c; }
+  }
+  model.disturb(best);
+});
+
+// --- Run --------------------------------------------------------------------
+function reset() {
+  geo = measure();
+  model = new Model(geo.total / PX_PER_M);
+  rate = 2; paused = false; history = []; nextSample = 0;
+  showControls();
+  showResults();
+}
+addEventListener('resize', () => { geo = measure(); model.setLength(geo.total / PX_PER_M); showControls(); showResults(); });
+
+let last = 0, lastText = 0;
+function frame(now) {
+  const real = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  const goal = model.lanes - 1;
+  spread += Math.sign(goal - spread) * Math.min(Math.abs(goal - spread), real * 2);
+  if (!paused && real > 0) {
+    const t = real * rate, n = Math.ceil(t / 0.05);
+    for (let i = 0; i < n; i++) model.step(t / n);
+    if (model.time >= nextSample) {
+      nextSample = model.time + 1;
+      history.push({ t: model.time, flow: model.flow * 3600, speed: model.meanSpeed * 3.6 });
+      while (history[0].t < model.time - WINDOW) history.shift();
+    }
+  }
+  drawRoad();
+  if (now - lastText > 250) { lastText = now; showResults(); }
+  requestAnimationFrame(frame);
+}
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
